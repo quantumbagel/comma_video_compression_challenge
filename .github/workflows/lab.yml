@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      matrix: {shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]}
+      matrix: {shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
@@ -63,6 +63,6 @@ jobs:
       - run: |
           uv sync --group cpu && uv pip install scipy
           cp $LAB/models/*.safetensors models/
-          cd $LAB/work && $PY -u $GITHUB_WORKSPACE/lab/edits.py $LAB $GITHUB_WORKSPACE/edits_${{ matrix.shard }}.npz ${{ matrix.shard }} 20 18000
+          cd $LAB/work && $PY -u $GITHUB_WORKSPACE/lab/edits.py $LAB $GITHUB_WORKSPACE/edits_${{ matrix.shard }}.npz ${{ matrix.shard }} 40 18000
       - uses: actions/upload-artifact@v4
         with: {name: 'edits-${{ matrix.shard }}', path: 'edits_*.npz', retention-days: 14}
