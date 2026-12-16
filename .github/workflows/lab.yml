@@ -1,0 +1,68 @@
+name: lab
+on:
+  push:
+    branches: [lab]
+    paths: ['.github/workflows/lab.yml', 'lab/**']
+permissions:
+  contents: read
+concurrency: {group: lab, cancel-in-progress: true}
+env:
+  LAB: ${{ github.workspace }}/labdata
+  COMMA_REPO: ${{ github.workspace }}
+  LAB_DEVICE: cpu
+  PY: ${{ github.workspace }}/.venv/bin/python
+  DATA_KEY: labdata-v1
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with: {path: labdata, key: labdata-v1}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@v4
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git lfs pull
+          uv sync --group cpu && uv pip install scipy
+          mkdir -p $LAB/{work,x157,models,videos}
+          # third-party submissions are fetched, not redistributed here
+          git fetch -q https://github.com/commaai/comma_video_compression_challenge pull/157/head:pr157 pull/158/head:pr158
+          mkdir -p $LAB/p157 $LAB/p158
+          git archive pr157 submissions/darskkaa_dz | tar x -C $LAB/p157
+          git archive pr158 submissions/tcm_online_nn | tar x -C $LAB/p158
+          curl -fsSL -o a157.zip https://github.com/darskkaa/comma_video_compression_challenge/releases/download/v2.0/archive.zip
+          echo "1b2c185745aaf26aa9d085b0d4e55782cb83c28e1e0094ad02cc48e24ce66286  a157.zip" | sha256sum -c
+          unzip -qo a157.zip -d $LAB/x157
+          PR=$LAB/p157/submissions/darskkaa_dz/vendor/external/pr141; cd $LAB/work
+          cc -O3 -std=c11 -shared -fPIC $PR/runtime/entropy/rc64_backend.c -o rc64.so
+          cc -O3 -std=c11 -shared -fPIC -ffp-contract=off -fno-fast-math $PR/runtime/f26_corrector_native.c -lm -o f26.so
+          cc -O3 -march=x86-64-v3 -funroll-loops -std=c11 -ffp-contract=off -fPIC -shared -o tcm.so $LAB/p158/submissions/tcm_online_nn/tcm_row/tcm_row.c -lm
+          export CPR1_RC64_LIBRARY=$PWD/rc64.so F26_CORRECTOR_NATIVE_LIBRARY=$PWD/f26.so
+          $PY -u $GITHUB_WORKSPACE/lab/dec157.py $LAB | tee dec.log; grep -q ^MATCH dec.log
+          $PY $GITHUB_WORKSPACE/lab/cost.py $LAB tokens.u8 base | tee cost.log; grep -q 'STREAM 100466 B' cost.log
+          $PY -u $GITHUB_WORKSPACE/lab/gt.py $LAB
+          $PY -u $GITHUB_WORKSPACE/lab/fast.py $LAB tokens.u8 base.npz
+          rm -f margin.npy gt2.npy
+          cp $GITHUB_WORKSPACE/models/*.safetensors $LAB/models/
+  edits:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix: {shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/cache/restore@v4
+        with: {path: labdata, key: labdata-v1, fail-on-cache-miss: true}
+      - run: |
+          uv sync --group cpu && uv pip install scipy
+          cp $LAB/models/*.safetensors models/
+          cd $LAB/work && $PY -u $GITHUB_WORKSPACE/lab/edits.py $LAB $GITHUB_WORKSPACE/edits_${{ matrix.shard }}.npz ${{ matrix.shard }} 20 18000
+      - uses: actions/upload-artifact@v4
+        with: {name: 'edits-${{ matrix.shard }}', path: 'edits_*.npz', retention-days: 14}
